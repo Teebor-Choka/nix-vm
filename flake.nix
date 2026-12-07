@@ -624,6 +624,34 @@
       # helpers fails here. Explicit overrides must win over the derived value.
       derivedDefaultFailures =
         let
+          # Port collisions: only VMs that forward the agent count against each other.
+          collides =
+            vms:
+            lib.any (a: !a.assertion && lib.hasInfix "colliding vsockPorts" a.message) (
+              (mkStandaloneHost {
+                inherit inputs;
+                modules = [
+                  {
+                    custom.username = "tester";
+                    custom.microvms = vms;
+                  }
+                ];
+              }).config.assertions
+            );
+          collisionFailures =
+            lib.optional (
+              !collides {
+                a.vsockPort = 5000;
+                b.vsockPort = 5000;
+              }
+            ) "two forwarding VMs on one port must fail the collision assertion"
+            ++ lib.optional (collides {
+              a.vsockPort = 5000;
+              b = {
+                vsockPort = 5000;
+                forwardSshAgent = false;
+              };
+            }) "a non-forwarding VM must not count toward a port collision";
           host = mkStandaloneHost {
             inherit inputs;
             modules = [
@@ -670,7 +698,8 @@
         ++ lib.optional (vms.pinned.mac != "02:00:00:00:00:01") "pinned: explicit mac was overridden"
         ++ lib.optional (
           vms.noagent.vsockPort != null
-        ) "noagent: vsockPort must be null without forwardSshAgent";
+        ) "noagent: vsockPort must be null without forwardSshAgent"
+        ++ collisionFailures;
 
       # Instantiate a minimal NixOS host that includes the microvms module, to extract the
       # host-side `vm` helper (nix-vm) for black-box CLI tests without a consumer flake.

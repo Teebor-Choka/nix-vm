@@ -14,8 +14,6 @@ let
     trustTokens
     shareTag
     shareAssertions
-    nameMac
-    autoVsockPort
     ;
   cfg = config.custom.microvms;
   flakeDir = config.custom.flakeDir;
@@ -34,6 +32,7 @@ let
   # Whether the host `vm` helper should bridge the SSH agent for each VM (name → 0|1)
   vmForwardAgentStr = bakeMap (spec: if spec.forwardSshAgent then "1" else "0");
   vmPersistentStr = bakeMap (spec: if spec.persistent then "1" else "0");
+  # Per-VM virtiofs tags the Linux helper serves read-only (name → space list).
   vmRoTagsStr = bakeMap (
     spec: ''"ro-store ${concatMapStringsSep " " shareTag (filter (s: s.readOnly) spec.extraShares)}"''
   );

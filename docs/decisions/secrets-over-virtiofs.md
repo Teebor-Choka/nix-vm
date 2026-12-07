@@ -12,5 +12,5 @@ agent bridge already uses it.
 directory is shared into the guest at `/run/injected-secrets`. The guest places each secret at its
 target, then deletes the host copy.
 
-**Consequences.** Plaintext sits on host disk only until the guest reads it. A guest that never
-boots leaves it there. A failed fetch skips the secret instead of failing the launch.
+**Consequences.** Plaintext sits on host disk only until the guest reads it. An ephemeral launch removes
+its whole directory on exit. A persistent VM, or a launcher killed with SIGKILL, leaves it there. A failed fetch skips the secret instead of failing the launch.

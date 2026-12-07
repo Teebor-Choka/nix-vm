@@ -13,7 +13,6 @@ rec {
     "shares"
   ];
 
-  # Per-VM virtiofs tags the Linux helper serves read-only (name → space list).
   shareTag = s: if s.tag != "" then s.tag else baseNameOf s.mountPoint;
   # Tags and guest mount points the module claims for its own shares (guest.nix): /nix/store, the
   # injected-secrets staging area and the launch-mount slot, plus /home (tmpfs or home.img).
@@ -93,12 +92,11 @@ rec {
   # Deterministic host-side vsock port / CID for a VM, derived from its name so the consumer
   # needn't hand-assign (and hand-deconflict) ports. Range 20000–29999 clears privileged and
   # common service ports plus the macOS ephemeral range (49152+); a per-host assertion (see
-  # config below) catches the rare hash collision. Setting vsockPort explicitly overrides this.
-  hexToInt = fromHexString;
+  # default.nix) catches the rare hash collision. Setting vsockPort explicitly overrides this.
   autoVsockPort =
     name:
     let
-      n = hexToInt (substring 0 6 (builtins.hashString "sha256" name));
+      n = fromHexString (substring 0 6 (builtins.hashString "sha256" name));
     in
     20000 + (n - (n / 10000) * 10000); # 20000 + (n mod 10000)
 }
