@@ -618,6 +618,89 @@
         in
         lib.concatMap verdict cases;
 
+      # Name-derived option defaults (MAC, vsock port). Expected values come from an independent
+      # computation (python hashlib: sha256(name); MAC = "02:" + hex bytes 1..5; port = 20000 +
+      # int(first 6 hex digits) mod 10000), so a change to the derivation or a refactor of its
+      # helpers fails here. Explicit overrides must win over the derived value.
+      derivedDefaultFailures =
+        let
+          # Port collisions: only VMs that forward the agent count against each other.
+          collides =
+            vms:
+            lib.any (a: !a.assertion && lib.hasInfix "colliding vsockPorts" a.message) (
+              (mkStandaloneHost {
+                inherit inputs;
+                modules = [
+                  {
+                    custom.username = "tester";
+                    custom.microvms = vms;
+                  }
+                ];
+              }).config.assertions
+            );
+          collisionFailures =
+            lib.optional (
+              !collides {
+                a.vsockPort = 5000;
+                b.vsockPort = 5000;
+              }
+            ) "two forwarding VMs on one port must fail the collision assertion"
+            ++ lib.optional (collides {
+              a.vsockPort = 5000;
+              b = {
+                vsockPort = 5000;
+                forwardSshAgent = false;
+              };
+            }) "a non-forwarding VM must not count toward a port collision";
+          host = mkStandaloneHost {
+            inherit inputs;
+            modules = [
+              {
+                custom.username = "tester";
+                custom.microvms.claude = { };
+                custom.microvms.smoke = { };
+                custom.microvms.t = { };
+                custom.microvms.pinned = {
+                  vsockPort = 4242;
+                  mac = "02:00:00:00:00:01";
+                };
+                custom.microvms.noagent.forwardSshAgent = false;
+              }
+            ];
+          };
+          vms = host.config.custom.microvms;
+          cases = [
+            {
+              n = "claude";
+              mac = "02:57:d0:9d:b2:3e";
+              port = 29680;
+            }
+            {
+              n = "smoke";
+              mac = "02:d5:88:cb:41:b8";
+              port = 26808;
+            }
+            {
+              n = "t";
+              mac = "02:b9:8a:4d:a3:1a";
+              port = 24170;
+            }
+          ];
+          verdict =
+            c:
+            lib.optional (vms.${c.n}.mac != c.mac) "${c.n}: mac ${vms.${c.n}.mac} != ${c.mac}"
+            ++ lib.optional (
+              vms.${c.n}.vsockPort != c.port
+            ) "${c.n}: vsockPort ${toString vms.${c.n}.vsockPort} != ${toString c.port}";
+        in
+        lib.concatMap verdict cases
+        ++ lib.optional (vms.pinned.vsockPort != 4242) "pinned: explicit vsockPort was overridden"
+        ++ lib.optional (vms.pinned.mac != "02:00:00:00:00:01") "pinned: explicit mac was overridden"
+        ++ lib.optional (
+          vms.noagent.vsockPort != null
+        ) "noagent: vsockPort must be null without forwardSshAgent"
+        ++ collisionFailures;
+
       # Instantiate a minimal NixOS host that includes the microvms module, to extract the
       # host-side `vm` helper (nix-vm) for black-box CLI tests without a consumer flake.
       # Linux-only (nixosSystem); on Linux the darwin-only builder helper is absent, so the
@@ -696,6 +779,14 @@
           microvm-share-assertions = pkgs.runCommand "microvm-share-assertions" { } ''
             ${lib.optionalString (shareAssertionFailures != [ ]) ''
               printf '%s\n' ${lib.escapeShellArgs shareAssertionFailures} >&2
+              exit 1
+            ''}
+            touch "$out"
+          '';
+
+          microvm-derived-defaults = pkgs.runCommand "microvm-derived-defaults" { } ''
+            ${lib.optionalString (derivedDefaultFailures != [ ]) ''
+              printf '%s\n' ${lib.escapeShellArgs derivedDefaultFailures} >&2
               exit 1
             ''}
             touch "$out"
