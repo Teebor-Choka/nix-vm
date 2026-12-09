@@ -71,6 +71,13 @@ _agent_relay_kill() {
   local pid
   pid=$(cat "${1:-}" 2>/dev/null || true)
   [ -n "$pid" ] || return 0
-  pkill -P "$pid" 2>/dev/null || true
+  # Children via ps, not pkill -P: darwin's nixpkgs procps (the build sandbox) has no pkill.
+  local c
+  for c in $(_agent_relay_children "$pid"); do kill "$c" 2>/dev/null || true; done
   kill "$pid" 2>/dev/null || true
+}
+
+# _agent_relay_children <pid>   print the direct child pids of <pid>
+_agent_relay_children() {
+  ps -A -o pid= -o ppid= 2>/dev/null | awk -v p="${1:?}" '$2 == p { print $1 }'
 }

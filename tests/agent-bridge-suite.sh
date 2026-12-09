@@ -60,7 +60,7 @@ gwfile="$tmp/gw"
 _vfkit_gateway() { local g; g=$(cat "$gwfile" 2>/dev/null) || return 1; [ -n "$g" ] && printf '%s' "$g"; }
 export AGENT_RELAY_POLL=0.2
 ( sleep 60; echo "✗ suite watchdog: hung (relay holds the caller's stdout?)"; kill -9 $$ ) & watchdog=$!
-trap 'pkill -P "${relay:-0}" 2>/dev/null; kill $watchdog ${relay:-} $upstream 2>/dev/null; rm -rf "$tmp"' EXIT
+trap 'for c in $(_agent_relay_children "${relay:-0}"); do kill "$c" 2>/dev/null; done; kill $watchdog ${relay:-} $upstream 2>/dev/null; rm -rf "$tmp"' EXIT
 
 usock="$tmp/up.sock"
 python3 - "$usock" <<'PY' &

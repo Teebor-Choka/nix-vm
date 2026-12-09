@@ -809,6 +809,7 @@
                   pkgs.coreutils
                   pkgs.python3
                   pkgs.socat
+                  pkgs.procps # ps, used by _agent_relay_kill
                 ];
                 # The relay test binds a loopback TCP port.
                 __darwinAllowLocalNetworking = true;
