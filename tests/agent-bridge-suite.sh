@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Unit tests for the SSH-agent relay lifecycle decision (agent-bridge-lib.sh) — no VM needed.
+# Also covers the relay loop (_agent_relay_run, needs socat + a loopback port).
 # Reproduces the stale-socket bug: a live relay pid pointing at a rotated-away host agent
 # socket must be RESTARTED, not reused. Pure filesystem + this process's own pid; runs in the
 # Nix build sandbox.
@@ -59,7 +60,7 @@ gwfile="$tmp/gw"
 _vfkit_gateway() { local g; g=$(cat "$gwfile" 2>/dev/null) || return 1; [ -n "$g" ] && printf '%s' "$g"; }
 export AGENT_RELAY_POLL=0.2
 ( sleep 60; echo "✗ suite watchdog: hung (relay holds the caller's stdout?)"; kill -9 $$ ) & watchdog=$!
-trap 'kill $watchdog $relay $upstream 2>/dev/null; rm -rf "$tmp"' EXIT
+trap 'pkill -P "${relay:-0}" 2>/dev/null; kill $watchdog ${relay:-} $upstream 2>/dev/null; rm -rf "$tmp"' EXIT
 
 usock="$tmp/up.sock"
 python3 - "$usock" <<'PY' &
@@ -82,7 +83,8 @@ wait_for() { # <want> ; poll up to ~10s
 
 echo 127.0.0.1 > "$gwfile"
 # Started inside $( ): hangs unless the relay detaches its own stdio.
-relay=$( ( _agent_relay_run "$port" "$usock" & echo $! ) )
+# nix-vm runs under `set -euo pipefail` and the backgrounded relay inherits it: mirror that here.
+relay=$( ( set -euo pipefail; _agent_relay_run "$port" "$usock" & echo $! ) )
 check "relay serves while the gateway exists" pong "$(wait_for pong)"
 
 : > "$gwfile"
@@ -90,6 +92,14 @@ check "relay unbinds when the gateway disappears" down "$(wait_for down)"
 
 echo 127.0.0.1 > "$gwfile"
 check "relay rebinds when the gateway returns" pong "$(wait_for pong)"
+
+# 7) _agent_relay_kill: stops the loop AND its socat child (doctor's repair must not leak a loop
+# that keeps the port while dialing a dead socket).
+echo "$relay" > "$pid_file"
+_agent_relay_kill "$pid_file"
+check "relay_kill stops the loop and frees the port" down "$(wait_for down)"
+kill -0 "$relay" 2>/dev/null && r=alive || r=dead
+check "relay_kill ends the loop process" dead "$r"
 
 echo "── agent-bridge suite: $pass passed, $fail failed ──"
 [ "$fail" = 0 ]
