@@ -590,13 +590,9 @@ in
                   # broken in 0.6.x). The gateway/interface only exists once a guest is running, so
                   # _vfkit_gateway is empty at cold start; run socat in a background retry loop that
                   # binds as soon as the bridge appears and re-establishes if the relay later drops
-                  # (e.g. host sleep/wake). `fork` serves concurrent guests on the port.
-                  ( while :; do
-                      gw=$(_vfkit_gateway) || { sleep 2; continue; }
-                      socat TCP-LISTEN:"$port",fork,bind="$gw",reuseaddr \
-                            UNIX-CONNECT:"$SSH_AUTH_SOCK" 2>/dev/null
-                      sleep 2
-                    done ) &
+                  # (e.g. host sleep/wake) or when the gateway address moves. `fork` serves concurrent
+                  # guests on the port. See _agent_relay_run in agent-bridge-lib.sh.
+                  _agent_relay_run "$port" "$SSH_AUTH_SOCK" &
                 else
                   socat VSOCK-LISTEN:"$port",reuseaddr,fork \
                         UNIX-CONNECT:"$SSH_AUTH_SOCK" &
@@ -1050,6 +1046,7 @@ in
                   echo "✓ $name: bridge healthy ($gw:$port)"
                 else
                   echo "→ $name: running but bridge down or stale ($gw:$port) — repairing…"
+                  _agent_relay_kill "$base_dir/agent-bridge.pid"
                   rm -f "$base_dir/agent-bridge.pid" "$base_dir/agent-bridge.target"
                   rmdir "$base_dir/agent-bridge.lock" 2>/dev/null || true
                   _ensure_agent_bridge "$name" "$base_dir"

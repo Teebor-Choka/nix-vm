@@ -808,7 +808,10 @@
                   pkgs.bash
                   pkgs.coreutils
                   pkgs.python3
+                  pkgs.socat
                 ];
+                # The relay test binds a loopback TCP port.
+                __darwinAllowLocalNetworking = true;
               }
               ''
                 bash ${./tests/agent-bridge-suite.sh} ${./modules/microvms/agent-bridge-lib.sh}
