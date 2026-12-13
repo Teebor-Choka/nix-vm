@@ -856,6 +856,44 @@
                 bash ${./tests/git-refresh-suite.sh} ${./home-manager/git-refresh-lib.sh}
                 touch "$out"
               '';
+
+          # Regression for modules/shared/default.nix: programs.zsh.shellInit lands in /etc/zshenv
+          # on nix-darwin (non-interactive subshells with stripped PATH), so it must not run a bare
+          # `direnv hook zsh`. programs.direnv.enable already wires the store-path hook into zshrc.
+          shared-zsh-direnv =
+            let
+              evalShared =
+                enableDirenv:
+                (nixpkgs.lib.nixosSystem {
+                  system = "x86_64-linux";
+                  specialArgs = { inherit inputs; };
+                  modules = [
+                    home-manager.nixosModules.home-manager
+                    self.nixosModules.options
+                    self.nixosModules.shared
+                    {
+                      custom.username = "tester";
+                      custom.enableDirenv = enableDirenv;
+                    }
+                  ];
+                }).config;
+              enabled = evalShared true;
+              disabled = evalShared false;
+              cases = {
+                no-bare-direnv-in-shellInit = !(lib.hasInfix "direnv" enabled.programs.zsh.shellInit);
+                keeps-local-bin-path = lib.hasInfix "$HOME/.local/bin" enabled.programs.zsh.shellInit;
+                direnv-module-enabled = enabled.programs.direnv.enable && enabled.programs.direnv.nix-direnv.enable;
+                direnv-module-opt-out = !disabled.programs.direnv.enable && !disabled.programs.direnv.nix-direnv.enable;
+              };
+              failed = lib.attrNames (lib.filterAttrs (_: ok: !ok) cases);
+            in
+            pkgs.runCommand "shared-zsh-direnv" { } ''
+              ${lib.optionalString (failed != [ ]) ''
+                echo "failed: ${lib.concatStringsSep ", " failed}" >&2
+                exit 1
+              ''}
+              touch "$out"
+            '';
         }
         # The PTY-driven console suite and the host-eval CLI suite are Linux-only: they need a
         # working /dev/ptmx and process tools inside the build sandbox. The GitHub macOS runner's
