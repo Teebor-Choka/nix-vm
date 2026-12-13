@@ -883,7 +883,8 @@
                 no-bare-direnv-in-shellInit = !(lib.hasInfix "direnv" enabled.programs.zsh.shellInit);
                 keeps-local-bin-path = lib.hasInfix "$HOME/.local/bin" enabled.programs.zsh.shellInit;
                 direnv-module-enabled = enabled.programs.direnv.enable && enabled.programs.direnv.nix-direnv.enable;
-                direnv-module-opt-out = !disabled.programs.direnv.enable && !disabled.programs.direnv.nix-direnv.enable;
+                direnv-module-opt-out =
+                  !disabled.programs.direnv.enable && !disabled.programs.direnv.nix-direnv.enable;
               };
               failed = lib.attrNames (lib.filterAttrs (_: ok: !ok) cases);
             in
