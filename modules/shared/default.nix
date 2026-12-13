@@ -11,12 +11,14 @@
   nixpkgs.overlays = config.custom.overlays;
   nixpkgs.config.allowUnfree = config.custom.allowUnfree;
 
-  # Shells (platform-specific zsh extras live in the per-platform core modules)
+  # Shells (platform-specific zsh extras live in the per-platform core modules).
+  # Do not put `direnv hook zsh` in shellInit: nix-darwin writes it to /etc/zshenv (runs for
+  # non-interactive subshells with stripped PATH), and programs.direnv.enable below already
+  # installs the store-path hook into interactive zshrc on both nix-darwin and NixOS.
   programs.zsh = {
     enable = true;
     enableCompletion = true;
     shellInit = ''
-      ${lib.optionalString config.custom.enableDirenv ''eval "$(direnv hook zsh)"''}
       export PATH=$HOME/.local/bin:$PATH
     '';
   };
