@@ -5,7 +5,8 @@
 # definitions only, no side effects at source time.
 #
 # Honours GIT (git binary, default `git`), GH (gh binary, default `gh`),
-# GIT_SUBREPO (git-subrepo binary, default `git-subrepo`), and DRY_RUN_CMD (home-manager's dry-run prefix).
+# GIT_SUBREPO (git-subrepo binary, default `git-subrepo`), TIMEOUT (timeout binary, default `timeout`),
+# TIMEOUT_SECS (wall-clock cap for network operations, default 120), and DRY_RUN_CMD (home-manager's dry-run prefix).
 
 # _git_refresh_default_branch <target> — print the remote's default branch name, or nothing.
 #   Reads the local origin/HEAD pointer (no network); falls back to origin/main, origin/master.
@@ -38,9 +39,10 @@ _git_refresh_landed() {
 # _git_refresh_submodules <target> <label> — initialize and sync git submodules when .gitmodules exists.
 #   Only call on a clean working tree so local edits inside submodules are never overwritten.
 _git_refresh_submodules() {
-  local git=${GIT:-git} target=$1 label=$2
+  local git=${GIT:-git} timeout_bin=${TIMEOUT:-timeout} timeout_secs=${TIMEOUT_SECS:-120}
+  local target=$1 label=$2
   [ -f "$target/.gitmodules" ] || return 0
-  if ! ${DRY_RUN_CMD:-} "$git" -C "$target" submodule update --init --recursive --quiet 2>/dev/null; then
+  if ! ${DRY_RUN_CMD:-} "$timeout_bin" "$timeout_secs" "$git" -C "$target" submodule update --init --recursive --quiet 2>/dev/null; then
     echo "gitRefresh: WARNING $label: submodule update failed" >&2
   fi
 }
@@ -51,10 +53,11 @@ _git_refresh_submodules() {
 #   read-only behind warning without modifying the repo.
 _git_refresh_subrepos() {
   local git=${GIT:-git} git_subrepo=${GIT_SUBREPO:-git-subrepo}
+  local timeout_bin=${TIMEOUT:-timeout} timeout_secs=${TIMEOUT_SECS:-120}
   local target=$1 label=$2 can_pull=$3
   local gitrepos gitrepo subdir remote branch recorded remote_line remote_commit old_short new_short
 
-  gitrepos=$("$git" -C "$target" ls-files -- '*/.gitrepo' 2>/dev/null || true)
+  gitrepos=$("$git" -C "$target" -c core.quotePath=false ls-files -- '*/.gitrepo' 2>/dev/null || true)
   [ -n "$gitrepos" ] || return 0
 
   printf '%s\n' "$gitrepos" | while IFS= read -r gitrepo; do
@@ -65,7 +68,14 @@ _git_refresh_subrepos() {
     recorded=$("$git" config -f "$target/$gitrepo" --get subrepo.commit 2>/dev/null || true)
     [ -n "$remote" ] && [ -n "$branch" ] && [ -n "$recorded" ] || continue
 
-    remote_line=$("$git" -C "$target" ls-remote --heads "$remote" "refs/heads/$branch" 2>/dev/null || true)
+    case $remote in
+      -*)
+        echo "gitRefresh: WARNING $label: ignoring unsafe subrepo remote in $subdir" >&2
+        continue
+        ;;
+    esac
+
+    remote_line=$("$timeout_bin" "$timeout_secs" "$git" -C "$target" ls-remote --heads -- "$remote" "refs/heads/$branch" 2>/dev/null || true)
     remote_commit=${remote_line%%[[:space:]]*}
     if [ -z "$remote_commit" ]; then
       echo "gitRefresh: WARNING $label: could not check subrepo $subdir ($branch)" >&2
@@ -76,7 +86,7 @@ _git_refresh_subrepos() {
     old_short=$(printf '%.7s' "$recorded")
     new_short=$(printf '%.7s' "$remote_commit")
     if [ "$can_pull" = 1 ] && [ -z "${DRY_RUN_CMD:-}" ] && command -v "$git_subrepo" >/dev/null 2>&1; then
-      if (cd "$target" && "$git_subrepo" pull "$subdir" >/dev/null 2>&1); then
+      if (cd "$target" && "$timeout_bin" "$timeout_secs" "$git_subrepo" pull "$subdir" >/dev/null 2>&1); then
         echo "gitRefresh: $label subrepo $subdir pulled $old_short -> $new_short"
       else
         (cd "$target" && "$git_subrepo" clean -f "$subdir" >/dev/null 2>&1) || true

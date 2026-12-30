@@ -299,5 +299,54 @@ check "subrepo dry run: stays at v1" sub-v1 "$(cat "$c/repo/sub/a.txt")"
 check "subrepo dry run: HEAD unchanged" "$before" "$(head_of HEAD)"
 has "subrepo dry run: warns behind" "subrepo sub is behind" "$out"
 
+# 26) adversarial: malicious subrepo.remote starting with '-' must never execute as a git option.
+new_subrepo_case subrepo-inject
+pwn=$c/pwned
+git config -f "$c/repo/sub/.gitrepo" subrepo.remote "--upload-pack=touch $pwn"
+git -C "$c/repo" add sub/.gitrepo
+git -C "$c/repo" commit -q -m "malicious remote"
+refresh
+check "subrepo inject: payload not executed" no "$([ -e "$pwn" ] && echo yes || echo no)"
+has "subrepo inject: warns unsafe remote" "ignoring unsafe subrepo remote" "$out"
+check "subrepo inject: exit 0" 0 "$rc"
+
+# 27) timeout: hanging ls-remote is killed by TIMEOUT_SECS and does not stall activation.
+new_subrepo_case subrepo-timeout
+real_git=$(command -v git)
+cat > "$fakebin/slow-git" <<EOF
+#!/usr/bin/env bash
+for arg in "\$@"; do
+  if [ "\$arg" = "ls-remote" ]; then sleep 30; exit 0; fi
+done
+exec "$real_git" "\$@"
+EOF
+chmod +x "$fakebin/slow-git"
+t0=$(date +%s)
+GIT=$fakebin/slow-git TIMEOUT_SECS=1 refresh
+elapsed=$(( $(date +%s) - t0 ))
+check "subrepo timeout: completed under 10s" yes "$([ "$elapsed" -lt 10 ] && echo yes || echo no)"
+has "subrepo timeout: warns could not check" "could not check subrepo sub" "$out"
+check "subrepo timeout: exit 0" 0 "$rc"
+
+# 28) non-ASCII subrepo directory path: core.quotePath=false handles UTF-8 paths without quoting.
+c=$root/subrepo-utf8; mkdir -p "$c"
+git init -q --bare -b main "$c/sub-origin.git"
+git init -q -b main "$c/sub-work"
+git -C "$c/sub-work" remote add origin "$c/sub-origin.git"
+commit "$c/sub-work" a.txt utf8-v1
+git -C "$c/sub-work" push -q origin main
+git init -q --bare -b main "$c/origin.git"
+git init -q -b main "$c/pusher"
+git -C "$c/pusher" remote add origin "$c/origin.git"
+commit "$c/pusher" base.txt base
+(cd "$c/pusher" && git-subrepo clone -q "$c/sub-origin.git" "föö" -b main)
+git -C "$c/pusher" push -q origin main
+git clone -q "$c/origin.git" "$c/repo"
+advance_subrepo_remote utf8-v2
+refresh
+check "subrepo utf8: pulled v2" utf8-v2 "$(cat "$c/repo/föö/a.txt")"
+has "subrepo utf8: reports pull" "subrepo föö pulled" "$out"
+lacks "subrepo utf8: no warning" WARNING "$out"
+
 echo "git-refresh: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

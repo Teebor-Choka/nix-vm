@@ -888,6 +888,7 @@
               cases = {
                 clone-has-recurse-submodules = lib.hasInfix "--recurse-submodules" cloneScript;
                 refresh-wires-git-subrepo = lib.hasInfix "GIT_SUBREPO=" refreshScript;
+                refresh-wires-timeout = lib.hasInfix "TIMEOUT=" refreshScript;
                 refresh-readonly-updates-submodules = lib.hasInfix "submodule update --init --recursive" refreshScript;
               };
               failed = lib.attrNames (lib.filterAttrs (_: ok: !ok) cases);
