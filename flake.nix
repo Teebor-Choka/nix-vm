@@ -871,6 +871,7 @@
                     {
                       home.username = "tester";
                       home.homeDirectory = "/home/tester";
+                      home.enableNixpkgsReleaseCheck = false;
                       home.gitClone = {
                         "work/normal".url = "git@github.com:example/normal.git";
                         "work/mirror" = {

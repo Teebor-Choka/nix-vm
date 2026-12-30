@@ -215,7 +215,7 @@ wip" "$(cat "$c/repo/base.txt")"
 
 # 19) dry run with uninitialized submodule: nothing initialized.
 new_submodule_case submod-dry
-DRY_RUN_CMD=echo refresh; unset DRY_RUN_CMD
+DRY_RUN_CMD='echo' refresh; unset DRY_RUN_CMD
 check "submodule dry run: not initialized" no "$([ -e "$c/repo/libs/sub/sub.txt" ] && echo yes || echo no)"
 
 # ── Git subrepos (.gitrepo) ───────────────────────────────────────────────────
@@ -294,7 +294,7 @@ check "subrepo missing bin: exit 0" 0 "$rc"
 
 # 25) clean on default, dry run: warns behind, does not pull.
 new_subrepo_case subrepo-dry; advance_subrepo_remote sub-v2
-before=$(head_of HEAD); DRY_RUN_CMD=echo refresh; unset DRY_RUN_CMD
+before=$(head_of HEAD); DRY_RUN_CMD='echo' refresh; unset DRY_RUN_CMD
 check "subrepo dry run: stays at v1" sub-v1 "$(cat "$c/repo/sub/a.txt")"
 check "subrepo dry run: HEAD unchanged" "$before" "$(head_of HEAD)"
 has "subrepo dry run: warns behind" "subrepo sub is behind" "$out"

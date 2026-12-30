@@ -4,7 +4,8 @@
 # tests/git-refresh-suite.sh. Sourced by the activation script and by the test; function
 # definitions only, no side effects at source time.
 #
-# Honours GIT (git binary, default `git`), GH (gh binary, default `gh`) and DRY_RUN_CMD (home-manager's dry-run prefix).
+# Honours GIT (git binary, default `git`), GH (gh binary, default `gh`),
+# GIT_SUBREPO (git-subrepo binary, default `git-subrepo`), and DRY_RUN_CMD (home-manager's dry-run prefix).
 
 # _git_refresh_default_branch <target> — print the remote's default branch name, or nothing.
 #   Reads the local origin/HEAD pointer (no network); falls back to origin/main, origin/master.
@@ -34,6 +35,59 @@ _git_refresh_landed() {
     | grep -qx "$head"
 }
 
+# _git_refresh_submodules <target> <label> — initialize and sync git submodules when .gitmodules exists.
+#   Only call on a clean working tree so local edits inside submodules are never overwritten.
+_git_refresh_submodules() {
+  local git=${GIT:-git} target=$1 label=$2
+  [ -f "$target/.gitmodules" ] || return 0
+  if ! ${DRY_RUN_CMD:-} "$git" -C "$target" submodule update --init --recursive --quiet 2>/dev/null; then
+    echo "gitRefresh: WARNING $label: submodule update failed" >&2
+  fi
+}
+
+# _git_refresh_subrepos <target> <label> <can_pull> — check tracked .gitrepo subrepos against upstream.
+#   When can_pull=1 (clean tree on default branch), non-dry-run, and git-subrepo is available,
+#   pulls behind subrepos automatically (cleaning up temp state on conflict). Otherwise emits a
+#   read-only behind warning without modifying the repo.
+_git_refresh_subrepos() {
+  local git=${GIT:-git} git_subrepo=${GIT_SUBREPO:-git-subrepo}
+  local target=$1 label=$2 can_pull=$3
+  local gitrepos gitrepo subdir remote branch recorded remote_line remote_commit old_short new_short
+
+  gitrepos=$("$git" -C "$target" ls-files -- '*/.gitrepo' 2>/dev/null || true)
+  [ -n "$gitrepos" ] || return 0
+
+  printf '%s\n' "$gitrepos" | while IFS= read -r gitrepo; do
+    [ -n "$gitrepo" ] || continue
+    subdir=${gitrepo%/.gitrepo}
+    remote=$("$git" config -f "$target/$gitrepo" --get subrepo.remote 2>/dev/null || true)
+    branch=$("$git" config -f "$target/$gitrepo" --get subrepo.branch 2>/dev/null || true)
+    recorded=$("$git" config -f "$target/$gitrepo" --get subrepo.commit 2>/dev/null || true)
+    [ -n "$remote" ] && [ -n "$branch" ] && [ -n "$recorded" ] || continue
+
+    remote_line=$("$git" -C "$target" ls-remote --heads "$remote" "refs/heads/$branch" 2>/dev/null || true)
+    remote_commit=${remote_line%%[[:space:]]*}
+    if [ -z "$remote_commit" ]; then
+      echo "gitRefresh: WARNING $label: could not check subrepo $subdir ($branch)" >&2
+      continue
+    fi
+    [ "$remote_commit" = "$recorded" ] && continue
+
+    old_short=$(printf '%.7s' "$recorded")
+    new_short=$(printf '%.7s' "$remote_commit")
+    if [ "$can_pull" = 1 ] && [ -z "${DRY_RUN_CMD:-}" ] && command -v "$git_subrepo" >/dev/null 2>&1; then
+      if (cd "$target" && "$git_subrepo" pull "$subdir" >/dev/null 2>&1); then
+        echo "gitRefresh: $label subrepo $subdir pulled $old_short -> $new_short"
+      else
+        (cd "$target" && "$git_subrepo" clean -f "$subdir" >/dev/null 2>&1) || true
+        echo "gitRefresh: WARNING $label: subrepo $subdir pull failed - left untouched" >&2
+      fi
+    else
+      echo "gitRefresh: WARNING $label: subrepo $subdir is behind $branch ($old_short -> $new_short)" >&2
+    fi
+  done
+}
+
 # git_refresh_update <target> <label>
 #   Run AFTER `git fetch origin`. Never discards local work, never merges non-fast-forward, never
 #   rebases.
@@ -44,15 +98,18 @@ _git_refresh_landed() {
 #   - Feature branch checked out, clean tree, and landed on origin/<default> (merged, or its PR
 #     merged at this exact commit; see _git_refresh_landed): check out the default branch. The feature branch ref is kept. A branch
 #     with work not on the default stays checked out, with a one-line note.
-#   - Checked-out branch with a clean tree: fast-forward to its upstream.
+#   - Checked-out branch with a clean tree: fast-forward to its upstream and sync any git submodules.
 #   - Default branch checked out and dirty: nothing can move; warn with how far behind it is.
+#   - Tracked git subrepos (.gitrepo): pull automatically when clean on the default branch, or warn
+#     read-only when dirty, on another branch, dry-run, or missing git-subrepo.
 git_refresh_update() {
   local git=${GIT:-git} target=$1 label=$2
-  local default current before after behind
+  local default current before after behind clean_default
 
   default=$(_git_refresh_default_branch "$target")
   current=$("$git" -C "$target" symbolic-ref -q --short HEAD 2>/dev/null || true)
   before=$("$git" -C "$target" rev-parse --short HEAD 2>/dev/null || true)
+  clean_default=0
 
   if [ -n "$default" ] && [ "$current" != "$default" ] \
     && "$git" -C "$target" show-ref -q --verify "refs/heads/$default"; then
@@ -89,6 +146,12 @@ git_refresh_update() {
     else
       echo "gitRefresh: $label not fast-forwardable — left as-is"
     fi
+    _git_refresh_submodules "$target" "$label"
+    current=$("$git" -C "$target" symbolic-ref -q --short HEAD 2>/dev/null || true)
+    if [ -n "$default" ] && [ "$current" = "$default" ] \
+      && [ -z "$("$git" -C "$target" status --porcelain 2>/dev/null)" ]; then
+      clean_default=1
+    fi
   else
     echo "gitRefresh: $label has local changes — fetched only"
     if [ -n "$default" ] && [ "$current" = "$default" ]; then
@@ -98,5 +161,6 @@ git_refresh_update() {
       fi
     fi
   fi
+  _git_refresh_subrepos "$target" "$label" "$clean_default"
   return 0
 }

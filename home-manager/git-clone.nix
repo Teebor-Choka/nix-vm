@@ -82,7 +82,7 @@ with lib;
                 # Hard wall-clock cap: a hung SSH agent (a not-yet-live forwarded-agent relay) makes
                 # `git clone` block indefinitely with no ssh-level timeout. Bounding it here guarantees
                 # activation — and a microVM boot — can never stall on a clone; it just warns and moves on.
-                $DRY_RUN_CMD ${pkgs.coreutils}/bin/timeout 120 ${pkgs.git}/bin/git clone ${
+                $DRY_RUN_CMD ${pkgs.coreutils}/bin/timeout 120 ${pkgs.git}/bin/git clone --recurse-submodules ${
                   optionalString (repo.depth != null) "--depth ${toString repo.depth} --single-branch"
                 } ${escapeShellArg repo.url} "$target" \
                   || echo "gitClone: WARNING failed to clone ${relPath} (timed out or errored)"
