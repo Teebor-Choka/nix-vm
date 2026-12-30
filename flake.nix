@@ -840,7 +840,8 @@
 
           # Unit regression for home.gitRefresh's per-repo update step (git-refresh-lib.sh): the
           # default branch must advance even when a dirty feature branch is checked out, a dirty
-          # checked-out default warns, and a diverged default is never force-updated. Throwaway
+          # checked-out default warns, a diverged default is never force-updated, submodules stay
+          # synced on clean trees, and subrepos pull on clean default or warn when behind. Throwaway
           # local git repos, no network. See tests/git-refresh-suite.sh.
           git-refresh =
             pkgs.runCommand "git-refresh"
@@ -850,12 +851,53 @@
                   pkgs.coreutils
                   pkgs.gnugrep
                   pkgs.git
+                  pkgs.git-subrepo
                 ];
               }
               ''
                 bash ${./tests/git-refresh-suite.sh} ${./home-manager/git-refresh-lib.sh}
                 touch "$out"
               '';
+
+          # Eval check for home.gitClone and home.gitRefresh module wiring: gitClone passes
+          # --recurse-submodules, and gitRefresh wires git-subrepo and readOnly submodule updates.
+          git-clone-wiring =
+            let
+              hmCfg =
+                (home-manager.lib.homeManagerConfiguration {
+                  inherit pkgs;
+                  modules = [
+                    self.homeModules.default
+                    {
+                      home.username = "tester";
+                      home.homeDirectory = "/home/tester";
+                      home.gitClone = {
+                        "work/normal".url = "git@github.com:example/normal.git";
+                        "work/mirror" = {
+                          url = "git@github.com:example/mirror.git";
+                          readOnly = true;
+                        };
+                      };
+                      home.gitRefresh.enable = true;
+                    }
+                  ];
+                }).config;
+              cloneScript = hmCfg.home.activation.gitClone.data;
+              refreshScript = hmCfg.home.activation.gitRefresh.data;
+              cases = {
+                clone-has-recurse-submodules = lib.hasInfix "--recurse-submodules" cloneScript;
+                refresh-wires-git-subrepo = lib.hasInfix "GIT_SUBREPO=" refreshScript;
+                refresh-readonly-updates-submodules = lib.hasInfix "submodule update --init --recursive" refreshScript;
+              };
+              failed = lib.attrNames (lib.filterAttrs (_: ok: !ok) cases);
+            in
+            pkgs.runCommand "git-clone-wiring" { } ''
+              ${lib.optionalString (failed != [ ]) ''
+                echo "failed: ${lib.concatStringsSep ", " failed}" >&2
+                exit 1
+              ''}
+              touch "$out"
+            '';
 
           # Regression for modules/shared/default.nix: programs.zsh.shellInit lands in /etc/zshenv
           # on nix-darwin (non-interactive subshells with stripped PATH), so it must not run a bare
