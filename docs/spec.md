@@ -76,5 +76,6 @@ lengths only, never values.
 | `microvm-share-assertions` | both | share rules |
 | `microvm-derived-defaults` | both | MAC and vsock port derivation |
 | `agent-bridge`, `git-refresh`, `sandy` | both | shell suites |
+| `git-clone-wiring` | both | `gitClone` `--recurse-submodules` and `gitRefresh` submodule/subrepo wiring |
 | `vm-cli`, `vm-console-run`, `vm-console-up`, `microvm-fleet-lib` | x86_64-linux | helper and fleet output |
 | `vm-smoke-syntax` | both | `bash -n` on the live suites |

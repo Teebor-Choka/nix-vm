@@ -28,6 +28,8 @@ let
     ;
   cfg = config.home.gitRefresh;
   git = "${pkgs.git}/bin/git";
+  gitSubrepo = "${pkgs.git-subrepo}/bin/git-subrepo";
+  timeout = "${pkgs.coreutils}/bin/timeout";
 in
 {
   options.home.gitRefresh.enable = mkOption {
@@ -64,6 +66,10 @@ in
                   ''
                     $DRY_RUN_CMD ${git} -C "$target" reset --hard --quiet '@{u}' 2>/dev/null \
                       || echo "gitRefresh: WARNING reset failed for ${relPath}"
+                    if [ -f "$target/.gitmodules" ]; then
+                      $DRY_RUN_CMD ${timeout} 120 ${git} -C "$target" submodule update --init --recursive --quiet \
+                        || echo "gitRefresh: WARNING submodule update failed for ${relPath}" >&2
+                    fi
                     after="$(${git} -C "$target" rev-parse --short HEAD 2>/dev/null)"
                     if [ "$before" = "$after" ]; then
                       echo "gitRefresh: ${relPath} up to date ($after)"
@@ -73,7 +79,7 @@ in
                   ''
                 else
                   ''
-                    GIT=${git} git_refresh_update "$target" "${relPath}"
+                    GIT=${git} GIT_SUBREPO=${gitSubrepo} TIMEOUT=${timeout} git_refresh_update "$target" "${relPath}"
                   ''
               }
             fi

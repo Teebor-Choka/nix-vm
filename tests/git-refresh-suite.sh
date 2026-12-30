@@ -168,5 +168,185 @@ new_case retarget-dry; advance_origin 1; git -C "$c/repo" checkout -q -b feat
 DRY_RUN_CMD=echo refresh; unset DRY_RUN_CMD
 check "retarget dry run: still on feat" feat "$(git -C "$c/repo" branch --show-current)"
 
+# ── Git submodules (.gitmodules) ──────────────────────────────────────────────
+# Allow local file:// transport for submodule tests under GIT_CONFIG_GLOBAL=/dev/null.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=protocol.file.allow GIT_CONFIG_VALUE_0=always
+
+new_submodule_case() { # <name> — origin with submodule at v1, consumer cloned without --recurse-submodules
+  c=$root/$1; mkdir -p "$c"
+  git init -q --bare -b main "$c/sub-origin.git"
+  git init -q -b main "$c/sub-work"
+  git -C "$c/sub-work" remote add origin "$c/sub-origin.git"
+  commit "$c/sub-work" sub.txt sub-v1
+  git -C "$c/sub-work" push -q origin main
+
+  git init -q --bare -b main "$c/origin.git"
+  git init -q -b main "$c/pusher"
+  git -C "$c/pusher" remote add origin "$c/origin.git"
+  commit "$c/pusher" base.txt base
+  git -C "$c/pusher" submodule -q add "$c/sub-origin.git" libs/sub
+  git -C "$c/pusher" commit -q -m "add submodule"
+  git -C "$c/pusher" push -q origin main
+  git clone -q "$c/origin.git" "$c/repo"
+}
+advance_submodule() { # <content> — advance sub-origin and bump pointer in pusher/origin
+  commit "$c/sub-work" sub.txt "$1"
+  git -C "$c/sub-work" push -q origin main
+  git -C "$c/pusher/libs/sub" pull -q origin main
+  git -C "$c/pusher" add libs/sub
+  git -C "$c/pusher" commit -q -m "bump submodule to $1"
+  git -C "$c/pusher" push -q origin main
+}
+
+# 17) clean on default with uninitialized submodule + upstream bump: initialized and updated.
+new_submodule_case submod-clean; advance_submodule sub-v2; refresh
+check "submodule clean: initialized and at v2" sub-v2 "$(cat "$c/repo/libs/sub/sub.txt" 2>/dev/null || true)"
+check "submodule clean: exit 0" 0 "$rc"
+lacks "submodule clean: no warning" WARNING "$out"
+
+# 18) dirty parent with initialized submodule + upstream bump: submodule untouched, edit preserved.
+new_submodule_case submod-dirty
+git -C "$c/repo" submodule -q update --init --recursive
+advance_submodule sub-v2
+echo wip >> "$c/repo/base.txt"; refresh
+check "submodule dirty: stays at v1" sub-v1 "$(cat "$c/repo/libs/sub/sub.txt")"
+check "submodule dirty: edit preserved" "base
+wip" "$(cat "$c/repo/base.txt")"
+
+# 19) dry run with uninitialized submodule: nothing initialized.
+new_submodule_case submod-dry
+DRY_RUN_CMD='echo' refresh; unset DRY_RUN_CMD
+check "submodule dry run: not initialized" no "$([ -e "$c/repo/libs/sub/sub.txt" ] && echo yes || echo no)"
+
+# ── Git subrepos (.gitrepo) ───────────────────────────────────────────────────
+new_subrepo_case() { # <name> — origin with subrepo `sub` at v1, consumer cloned on main
+  c=$root/$1; mkdir -p "$c"
+  git init -q --bare -b main "$c/sub-origin.git"
+  git init -q -b main "$c/sub-work"
+  git -C "$c/sub-work" remote add origin "$c/sub-origin.git"
+  commit "$c/sub-work" a.txt sub-v1
+  git -C "$c/sub-work" push -q origin main
+
+  git init -q --bare -b main "$c/origin.git"
+  git init -q -b main "$c/pusher"
+  git -C "$c/pusher" remote add origin "$c/origin.git"
+  commit "$c/pusher" base.txt base
+  (cd "$c/pusher" && git-subrepo clone -q "$c/sub-origin.git" sub -b main)
+  git -C "$c/pusher" push -q origin main
+  git clone -q "$c/origin.git" "$c/repo"
+}
+advance_subrepo_remote() { # <content> — advance sub-origin directly (parent origin untouched)
+  commit "$c/sub-work" a.txt "$1"
+  git -C "$c/sub-work" push -q origin main
+}
+
+# 20) clean on default, subrepo behind remote: auto-pulls subrepo, second run is a clean no-op.
+new_subrepo_case subrepo-clean; advance_subrepo_remote sub-v2; refresh
+check "subrepo clean: pulled v2" sub-v2 "$(cat "$c/repo/sub/a.txt")"
+check "subrepo clean: .gitrepo commit matches remote" \
+  "$(git -C "$c/sub-work" rev-parse HEAD)" \
+  "$(git config -f "$c/repo/sub/.gitrepo" --get subrepo.commit)"
+has "subrepo clean: reports pull" "subrepo sub pulled" "$out"
+lacks "subrepo clean: no warning" WARNING "$out"
+check "subrepo clean: exit 0" 0 "$rc"
+head_after_pull=$(head_of HEAD); refresh
+check "subrepo clean second run: HEAD unchanged" "$head_after_pull" "$(head_of HEAD)"
+lacks "subrepo clean second run: no warning" WARNING "$out"
+
+# 21) dirty on default, subrepo behind: warns read-only, does not pull, edit preserved.
+new_subrepo_case subrepo-dirty; advance_subrepo_remote sub-v2
+echo wip >> "$c/repo/base.txt"; before=$(head_of HEAD); refresh
+check "subrepo dirty: stays at v1" sub-v1 "$(cat "$c/repo/sub/a.txt")"
+check "subrepo dirty: HEAD unchanged" "$before" "$(head_of HEAD)"
+has "subrepo dirty: warns behind" "subrepo sub is behind" "$out"
+has "subrepo dirty: warning is loud" WARNING "$out"
+
+# 22) clean on unmerged feature branch, subrepo behind: warns read-only, does not pull.
+new_subrepo_case subrepo-feat; advance_subrepo_remote sub-v2
+git -C "$c/repo" checkout -q -b feat; commit "$c/repo" feat.txt feat; feat_head=$(head_of HEAD)
+GH=/nonexistent/gh refresh
+check "subrepo feature: still on feat" feat "$(git -C "$c/repo" branch --show-current)"
+check "subrepo feature: stays at v1" sub-v1 "$(cat "$c/repo/sub/a.txt")"
+check "subrepo feature: HEAD unchanged" "$feat_head" "$(head_of HEAD)"
+has "subrepo feature: warns behind" "subrepo sub is behind" "$out"
+has "subrepo feature: warning is loud" WARNING "$out"
+
+# 23) clean on default, conflicting subrepo edit: cleans temp branch/worktree, warns, exit 0.
+new_subrepo_case subrepo-conflict
+commit "$c/repo" sub/a.txt parent-edit
+advance_subrepo_remote upstream-edit
+before=$(head_of HEAD); refresh
+check "subrepo conflict: HEAD unchanged" "$before" "$(head_of HEAD)"
+check "subrepo conflict: working tree clean" "" "$(git -C "$c/repo" status --porcelain)"
+check "subrepo conflict: temp branch cleaned" no \
+  "$(git -C "$c/repo" show-ref -q --verify refs/heads/subrepo/sub && echo yes || echo no)"
+has "subrepo conflict: warns pull failed" "subrepo sub pull failed" "$out"
+has "subrepo conflict: warning is loud" WARNING "$out"
+check "subrepo conflict: exit 0" 0 "$rc"
+
+# 24) clean on default, git-subrepo binary unavailable: warns behind, exit 0.
+new_subrepo_case subrepo-nobin; advance_subrepo_remote sub-v2
+before=$(head_of HEAD); GIT_SUBREPO=/nonexistent/git-subrepo refresh
+check "subrepo missing bin: stays at v1" sub-v1 "$(cat "$c/repo/sub/a.txt")"
+check "subrepo missing bin: HEAD unchanged" "$before" "$(head_of HEAD)"
+has "subrepo missing bin: warns behind" "subrepo sub is behind" "$out"
+check "subrepo missing bin: exit 0" 0 "$rc"
+
+# 25) clean on default, dry run: warns behind, does not pull.
+new_subrepo_case subrepo-dry; advance_subrepo_remote sub-v2
+before=$(head_of HEAD); DRY_RUN_CMD='echo' refresh; unset DRY_RUN_CMD
+check "subrepo dry run: stays at v1" sub-v1 "$(cat "$c/repo/sub/a.txt")"
+check "subrepo dry run: HEAD unchanged" "$before" "$(head_of HEAD)"
+has "subrepo dry run: warns behind" "subrepo sub is behind" "$out"
+
+# 26) adversarial: malicious subrepo.remote starting with '-' must never execute as a git option.
+new_subrepo_case subrepo-inject
+pwn=$c/pwned
+git config -f "$c/repo/sub/.gitrepo" subrepo.remote "--upload-pack=touch $pwn"
+git -C "$c/repo" add sub/.gitrepo
+git -C "$c/repo" commit -q -m "malicious remote"
+refresh
+check "subrepo inject: payload not executed" no "$([ -e "$pwn" ] && echo yes || echo no)"
+has "subrepo inject: warns unsafe remote" "ignoring unsafe subrepo remote" "$out"
+check "subrepo inject: exit 0" 0 "$rc"
+
+# 27) timeout: hanging ls-remote is killed by TIMEOUT_SECS and does not stall activation.
+new_subrepo_case subrepo-timeout
+real_git=$(command -v git)
+cat > "$fakebin/slow-git" <<EOF
+#!/bin/sh
+for arg in "\$@"; do
+  if [ "\$arg" = "ls-remote" ]; then sleep 30; exit 0; fi
+done
+exec "$real_git" "\$@"
+EOF
+chmod +x "$fakebin/slow-git"
+t0=$(date +%s)
+GIT=$fakebin/slow-git TIMEOUT_SECS=1 refresh
+elapsed=$(( $(date +%s) - t0 ))
+check "subrepo timeout: completed under 10s" yes "$([ "$elapsed" -lt 10 ] && echo yes || echo no)"
+has "subrepo timeout: warns could not check" "could not check subrepo sub" "$out"
+check "subrepo timeout: exit 0" 0 "$rc"
+
+# 28) non-ASCII subrepo directory path: core.quotePath=false handles UTF-8 paths without quoting.
+c=$root/subrepo-utf8; mkdir -p "$c"
+git init -q --bare -b main "$c/sub-origin.git"
+git init -q -b main "$c/sub-work"
+git -C "$c/sub-work" remote add origin "$c/sub-origin.git"
+commit "$c/sub-work" a.txt utf8-v1
+git -C "$c/sub-work" push -q origin main
+git init -q --bare -b main "$c/origin.git"
+git init -q -b main "$c/pusher"
+git -C "$c/pusher" remote add origin "$c/origin.git"
+commit "$c/pusher" base.txt base
+(cd "$c/pusher" && git-subrepo clone -q "$c/sub-origin.git" "föö" -b main)
+git -C "$c/pusher" push -q origin main
+git clone -q "$c/origin.git" "$c/repo"
+advance_subrepo_remote utf8-v2
+refresh
+check "subrepo utf8: pulled v2" utf8-v2 "$(cat "$c/repo/föö/a.txt")"
+has "subrepo utf8: reports pull" "subrepo föö pulled" "$out"
+lacks "subrepo utf8: no warning" WARNING "$out"
+
 echo "git-refresh: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
