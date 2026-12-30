@@ -314,7 +314,7 @@ check "subrepo inject: exit 0" 0 "$rc"
 new_subrepo_case subrepo-timeout
 real_git=$(command -v git)
 cat > "$fakebin/slow-git" <<EOF
-#!/usr/bin/env bash
+#!/bin/sh
 for arg in "\$@"; do
   if [ "\$arg" = "ls-remote" ]; then sleep 30; exit 0; fi
 done
